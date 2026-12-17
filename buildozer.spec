@@ -22,7 +22,7 @@ source.exclude_patterns = test_app.py,test_regress.py,test_report.md,__pycache__
 version = 1.0
 
 # (list) Application requirements
-# python3 and kivy are pinned to the versions that build reliably.
+# Kivy закреплён на проверенной версии; python3 берётся из рецепта p4a.
 requirements = python3,kivy==2.3.2
 
 # (str) Presplash of the application
@@ -46,8 +46,11 @@ android.allow_backup = True
 # (int) Target Android API, should be as high as possible.
 android.api = 34
 
-# (int) Minimum API your APK will support.
-android.minapi = 21
+# (str) Explicit build tools version (как в конфигурации успешной сборки 14.12).
+android.build_tools_version = 34.0.0
+
+# (int) Minimum API your APK will support (Android 7.0 — как заявлено в README).
+android.minapi = 24
 
 # (int) Android NDK version to use
 android.ndk = 25b
@@ -55,19 +58,7 @@ android.ndk = 25b
 # (bool) Automatically accept the Android SDK license during build.
 android.accept_sdk_license = True
 
-# (list) Android application meta-data to set (key=value format)
-# android.meta_data =
-
-# (list) Android library paths the APK will need
-# android.library_references =
-
-# (str) Android logcat filters to use
-# android.logcat_filters = *:S python:D
-
-# (bool) Copy library instead of making a libpymodules.so
-# android.copy_libs = 1
-
-# (str) The Android arch to build for
+# (list) The Android arch to build for
 android.archs = arm64-v8a
 
 # (str) python-for-android branch to use
@@ -75,12 +66,6 @@ p4a.branch = v2024.01.21
 
 # (str) The android bootstrap to use
 p4a.bootstrap = sdl2
-
-# (int) Number of retries for the download
-# p4a.retries = 3
-
-# (str) Custom source folders for requirements
-# requirements.source.kivy = ../../kivy
 
 [buildozer]
 
