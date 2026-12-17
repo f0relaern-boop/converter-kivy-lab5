@@ -16,9 +16,10 @@ from kivy.utils import get_color_from_hex, platform
 
 from units import CATEGORIES, unit_names, unit_title, RATES_DATE, MAX_VALUE_LEN
 from converter import (allow_number_chars, parse_value, convert,
-                       format_number, to_input_text)
+                       format_number, format_result, to_input_text)
 from storage import (set_data_dir, load_settings, save_settings, load_history,
-                     save_history, HISTORY_LIMIT, MAX_PRECISION)
+                     save_history, entry_key, is_repeat,
+                     HISTORY_LIMIT, MAX_PRECISION)
 
 # Палитра приложения: тёмный фон, акцент зависит от выбранной категории.
 BG = get_color_from_hex('#0D1120')       # фон
@@ -30,6 +31,8 @@ DANGER = get_color_from_hex('#FF6B6B')   # ошибки
 DARK = get_color_from_hex('#0D1120')     # текст на ярких кнопках
 BAR = get_color_from_hex('#3A4670')      # полоса прокрутки
 BAR_IDLE = get_color_from_hex('#232C49')
+# Подсветка поля ввода при ошибке: цвет ошибки, приглушённый цветом элементов.
+ERROR_BG = [DANGER[i] * 0.22 + CONTROL[i] * 0.78 for i in range(3)] + [1.0]
 
 
 def paint(widget, color, radius=14):
@@ -87,6 +90,7 @@ class ConverterApp(App):
         Window.clearcolor = BG
         if platform in ('win', 'linux', 'macosx'):
             Window.size = (430, 820)  # окно «под телефон» при запуске на ПК
+
         # Единое место хранения данных на ПК и Android — до чтения файлов.
         set_data_dir(self.user_data_dir)
         self.prefs = load_settings()
@@ -95,6 +99,7 @@ class ConverterApp(App):
         self.precision = self.prefs['precision']
         self.last_result = None  # (исходное число, результат) последнего корректного пересчёта
         self.unit_buttons = {}
+        self.save_failed = False   # отказ записи на диск — сообщаем в футере
 
         root = BoxLayout(orientation='vertical', padding=14, spacing=10)
 
@@ -120,8 +125,10 @@ class ConverterApp(App):
         card = BoxLayout(orientation='vertical', padding=14, spacing=10,
                          size_hint_y=None, height=424)
         paint(card, SURFACE, radius=18)
+
         card.add_widget(text_label('Перевести из', MUTED, 13, 18))
         card.add_widget(self.make_unit_row('src'))
+
         self.value_input = TextInput(
             text=self.prefs['value'], multiline=False, font_size=26,
             size_hint_y=None, height=56, input_filter=allow_number_chars,
@@ -198,17 +205,24 @@ class ConverterApp(App):
         return root
 
     # ---------- Жизненный цикл ----------
+
     def on_pause(self):
         """Уход в фон: контрольная запись данных (пишем и после каждого изменения)."""
-        save_settings(self.prefs)
-        save_history(self.history)
+        self.persist_settings()
+        self.persist_history()
         return True
 
     def on_resume(self):
         """Возврат из фона: состояние уже восстановлено из файлов."""
         return True
 
+    def on_stop(self):
+        """Закрытие приложения: контрольная запись данных."""
+        self.persist_settings()
+        self.persist_history()
+
     # ---------- Цвета ----------
+
     def accent(self):
         """Акцентный цвет текущей категории."""
         return get_color_from_hex(CATEGORIES[self.category]['hex'])
@@ -219,6 +233,7 @@ class ConverterApp(App):
         return [a[i] * 0.18 + SURFACE[i] * 0.82 for i in range(3)] + [1.0]
 
     # ---------- Ряд выбора единицы ----------
+
     def make_unit_row(self, which):
         """Ряд: стрелка влево, кнопка единицы (открывает список), стрелка вправо."""
         row = BoxLayout(size_hint_y=None, height=56, spacing=8)
@@ -234,11 +249,12 @@ class ConverterApp(App):
         return row
 
     # ---------- Обработчики ----------
+
     def set_category(self, cat):
         """Смена категории: сохранить, перекрасить интерфейс, пересчитать."""
         self.category = cat
         self.prefs['category'] = cat
-        save_settings(self.prefs)
+        self.persist_settings()
         self.refresh_chips()
         self.refresh_units()
         self.value_input.cursor_color = self.accent()
@@ -275,7 +291,7 @@ class ConverterApp(App):
         pair = self.prefs['units'][self.category]
         index = 0 if which == 'src' else 1
         pair[index] = names[(names.index(pair[index]) + delta) % len(names)]
-        save_settings(self.prefs)
+        self.persist_settings()
         self.refresh_units()
         self.recalc()
 
@@ -305,7 +321,7 @@ class ConverterApp(App):
     def pick_unit(self, which, unit, popup):
         """Выбор единицы из списка."""
         self.prefs['units'][self.category][0 if which == 'src' else 1] = unit
-        save_settings(self.prefs)
+        self.persist_settings()
         self.refresh_units()
         self.recalc()
         popup.dismiss()
@@ -321,11 +337,11 @@ class ConverterApp(App):
                 skipped = True  # подстановка исказила бы число — пропускаем её
             else:
                 self.value_input.text = text
-        save_settings(self.prefs)
+        self.persist_settings()
         self.refresh_units()
         self.recalc()
         if skipped:
-            self.result_caption.text = 'Подстановка пропущена: потеря точности'
+            self.result_caption.text = 'Подстановка пропущена: число слишком велико или мало'
             self.result_caption.color = DANGER
 
     def step_precision(self, delta):
@@ -333,7 +349,7 @@ class ConverterApp(App):
         self.precision = max(0, min(MAX_PRECISION, self.precision + delta))
         self.prefs['precision'] = self.precision
         self.precision_label.text = str(self.precision)
-        save_settings(self.prefs)
+        self.persist_settings()
         self.recalc()
 
     def on_value_text(self, instance, text):
@@ -342,7 +358,7 @@ class ConverterApp(App):
             instance.text = text[:MAX_VALUE_LEN]
             return
         self.prefs['value'] = instance.text
-        save_settings(self.prefs)
+        self.persist_settings()
         self.recalc()
 
     def recalc(self, *args):
@@ -351,6 +367,7 @@ class ConverterApp(App):
         text = self.value_input.text
         if not text.strip():
             self.last_result = None
+            self.value_input.background_color = CONTROL
             self.result_label.text = '—'
             self.result_label.font_size = 27
             self.result_label.color = MUTED
@@ -362,6 +379,7 @@ class ConverterApp(App):
             result = convert(self.category, value, src, dst)
         except ValueError as error:
             self.last_result = None
+            self.value_input.background_color = ERROR_BG  # подсветка поля до исправления
             self.result_label.text = str(error)
             self.result_label.font_size = 15
             self.result_label.color = DANGER
@@ -369,15 +387,20 @@ class ConverterApp(App):
             self.result_caption.color = DANGER
             return
         self.last_result = (value, result)
-        shown = format_number(result, self.precision)
+        self.value_input.background_color = CONTROL
+        shown, shortened = format_result(result, self.precision)
         self.result_label.text = shown
         # длинные числа уменьшаем, чтобы результат не выходил за карточку
         self.result_label.font_size = 27 if len(shown) <= 12 else (20 if len(shown) <= 18 else 15)
         self.result_label.color = self.accent()
-        self.result_caption.text = f'{unit_title(self.category, dst)} ({dst})'
+        caption = f'{unit_title(self.category, dst)} ({dst})'
+        if shortened:
+            caption += ' · сокращено, полная запись в истории'
+        self.result_caption.text = caption
         self.result_caption.color = MUTED
 
     # ---------- История ----------
+
     def add_history(self, *args):
         """Подтверждённый пересчёт — в начало истории, не более пяти записей."""
         if self.last_result is None:
@@ -386,15 +409,17 @@ class ConverterApp(App):
             return
         value, result = self.last_result
         src, dst = self.prefs['units'][self.category]
+        key = entry_key(self.category, src, dst, value)
+        if is_repeat(self.history, key):
+            return  # подряд одинаковый пересчёт не дублируем (точность не влияет)
         line = (f'{format_number(value, self.precision)} {src} → '
                 f'{format_number(result, self.precision)} {dst}')
-        if self.history and self.history[0]['line'] == line:
-            return  # подряд одинаковый пересчёт не дублируем
         entry = {'category': self.category, 'src': src, 'dst': dst, 'value': value,
-                 'line': line, 'time': datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}
+                 'precision': self.precision, 'line': line,
+                 'time': datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}
         self.history.insert(0, entry)
         del self.history[HISTORY_LIMIT:]
-        save_history(self.history)
+        self.persist_history()
         self.refresh_history()
 
     def refresh_history(self):
@@ -429,13 +454,19 @@ class ConverterApp(App):
             self.history_box.add_widget(row)
 
     def restore_entry(self, entry):
-        """«Повторить»: восстановить категорию, единицы и значение записи."""
+        """«Повторить»: восстановить категорию, единицы, точность и значение."""
         category = entry['category']
         self.prefs['units'][category] = [entry['src'], entry['dst']]
+        precision = entry.get('precision')
+        if (isinstance(precision, int) and not isinstance(precision, bool)
+                and 0 <= precision <= MAX_PRECISION):
+            self.precision = precision
+            self.prefs['precision'] = precision
+            self.precision_label.text = str(precision)
         self.set_category(category)
         text = to_input_text(entry['value'])
         if text is None:
-            self.result_caption.text = 'Подстановка пропущена: потеря точности'
+            self.result_caption.text = 'Подстановка пропущена: число слишком велико или мало'
             self.result_caption.color = DANGER
             return
         self.value_input.text = text
@@ -460,12 +491,44 @@ class ConverterApp(App):
     def clear_history(self, popup):
         """Очистка истории после подтверждения."""
         self.history = []
-        save_history(self.history)
+        self.persist_history()
         self.refresh_history()
         popup.dismiss()
 
+    # ---------- Запись данных ----------
+
+    def persist_settings(self):
+        """Запись настроек; успех снимает предупреждение, отказ — ставит."""
+        if save_settings(self.prefs):
+            self.clear_save_failure()
+        else:
+            self.note_save_failure()
+
+    def persist_history(self):
+        """Запись истории; успех снимает предупреждение, отказ — ставит."""
+        if save_history(self.history):
+            self.clear_save_failure()
+        else:
+            self.note_save_failure()
+
+    def clear_save_failure(self):
+        """Успешная запись снимает предупреждение об отказе."""
+        if self.save_failed:
+            self.save_failed = False
+            self.update_footer()
+
+    def note_save_failure(self):
+        """Отказ записи: данные только в памяти сеанса."""
+        self.save_failed = True
+        self.update_footer()
+
     def update_footer(self):
-        """Нижняя подсказка: для валют — дата фиксации курсов."""
+        """Нижняя подсказка: отказ записи, дата курсов либо штатный текст."""
+        if self.save_failed:
+            self.footer.text = 'Внимание: данные не записаны на диск (нет прав записи)'
+            self.footer.color = DANGER
+            return
+        self.footer.color = MUTED
         if self.category == 'currency':
             self.footer.text = f'Курсы зафиксированы {RATES_DATE} · пересчёт выполняется офлайн'
         else:

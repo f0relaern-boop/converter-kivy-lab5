@@ -81,12 +81,27 @@ def load_settings():
 
 
 def save_settings(settings):
-    """Немедленная запись настроек (вызывается после каждого изменения)."""
+    """Немедленная запись настроек; False — отказ записи (сообщает интерфейс)."""
     try:
         with open(_path(SETTINGS_FILE), 'w', encoding='utf-8') as f:
             json.dump(settings, f, ensure_ascii=False, indent=2)
+        return True
     except OSError:
-        pass  # нет прав на запись — приложение продолжает работать
+        return False
+
+
+def entry_key(category, src, dst, value):
+    """Ключ пересчёта: не зависит от точности форматирования строки."""
+    return (category, src, dst, float(value))
+
+
+def is_repeat(history, key):
+    """True, если последняя запись истории описывает тот же пересчёт."""
+    if not history:
+        return False
+    prev = history[0]
+    return entry_key(prev['category'], prev['src'], prev['dst'],
+                     prev['value']) == key
 
 
 def load_history():
@@ -117,6 +132,12 @@ def load_history():
         # Защита разметки Kivy: квадратные скобки запрещены в обоих текстовых полях.
         if any(ch in item['line'] + item['time'] for ch in '[]'):
             continue
+        # Точность необязательна (записи прежних версий), но если есть — проверяем.
+        precision = item.get('precision')
+        if precision is not None and (isinstance(precision, bool)
+                or not isinstance(precision, int)
+                or not 0 <= precision <= MAX_PRECISION):
+            continue
         result.append(item)
         if len(result) == HISTORY_LIMIT:
             break
@@ -124,9 +145,10 @@ def load_history():
 
 
 def save_history(history):
-    """Запись истории (не более пяти записей)."""
+    """Запись истории (не более пяти записей); False — отказ записи."""
     try:
         with open(_path(HISTORY_FILE), 'w', encoding='utf-8') as f:
             json.dump(history[:HISTORY_LIMIT], f, ensure_ascii=False, indent=2)
+        return True
     except OSError:
-        pass
+        return False
